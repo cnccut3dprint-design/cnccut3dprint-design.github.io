@@ -57,7 +57,9 @@ button:focus-visible{outline:4px solid var(--sun);outline-offset:2px}
   <button class="quiet" id="belt">Подключить пояс Поляр</button>
   <p id="beltNote" hidden></p>
   <p>Телефон поставьте у стены, отойдите метра на три. Приседать можно лицом к телефону. Для наклонов и отжиманий встаньте боком: так счёт точнее.</p>
+  <p>После «Начать» вы увидите себя. Счёт начнётся, когда вас видно с головы до ног.</p>
   <p>Видео остаётся в телефоне: страница его не записывает и никуда не отправляет.</p>
+  <p>Версия 3</p>
   <section id="diary"></section>
 </main>
 
@@ -75,6 +77,7 @@ button:focus-visible{outline:4px solid var(--sun);outline-offset:2px}
 #n{font-size:min(128cqh,66cqw);line-height:.78;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
 #n.three{font-size:min(110cqh,46cqw)}
 #left{font-size:min(12vw,46px);line-height:1;font-weight:800;color:var(--sun);text-align:right}
+#aim{display:grid;align-content:center;gap:6px}#aim b{font-size:min(15vw,72px);line-height:.95;font-weight:800;color:var(--sun)}#aim span{font-size:26px;line-height:1.2}#live.aim #num,#live:not(.aim) #aim{display:none}#live.aim #say{visibility:hidden}#live.aim.ok #panel{background:#1f7a3a}#live.aim.ok #aim b{color:var(--line)}
 #say{font-size:22px;min-height:30px}
 #stop{min-height:60px;font-size:28px}
 @media (orientation:landscape){#live{flex-direction:row}#view{width:auto;height:100%;max-height:none;max-width:66vw;aspect-ratio:4/3}#num{flex-direction:column;align-items:flex-start;justify-content:center}#n{font-size:min(80cqh,80cqw)}#left{text-align:left;font-size:36px}}
@@ -84,6 +87,7 @@ button:focus-visible{outline:4px solid var(--sun);outline-offset:2px}
   <div id="panel">
     <div id="what"><h2 id="name">Встаньте прямо</h2><span id="pulse"></span></div>
     <div id="num"><span id="n"></span><span id="left"></span></div>
+    <div id="aim"><b id="aimWhat"></b><span id="aimDo"></span></div>
     <div><p id="say" aria-live="polite"></p><button class="big" id="stop">Стоп</button></div>
   </div>
 </section>
@@ -224,7 +228,7 @@ $('go').onclick = async () => {
   probing = false; note(''); beep(1, 1); checkVoice(); say('Поехали.', 1);
   $('go').disabled = true;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: st.front ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: st.front ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, resizeMode: { ideal: 'none' } } });   // none — без обрезки краёв
   } catch (e) {
     $('go').disabled = false; console.error(e.name, e.message);
     note(e.name === 'NotFoundError' ? 'Камера не найдена.' : e.name === 'NotReadableError' ? 'Камера занята другой программой. Закройте её и нажмите «Начать» ещё раз.' : 'Камера закрыта. Если вы только что её разрешили и страница открылась заново, нажмите «Начать» ещё раз. Если вы в приложении Клода, откройте страницу в Хроме: в приложении камера закрыта.');
@@ -240,7 +244,7 @@ $('go').onclick = async () => {
 };
 addEventListener('visibilitychange', async () => { if (!document.hidden && !$('live').hidden) { try { wake = await navigator.wakeLock?.request('screen'); } catch {} $('v').play().catch(() => {}); } });
 
-let lastT = -1, lastTs = 0;
+let lastT = -1, lastTs = 0, headAt = 0;
 function loop(id) {
   if (id !== run) return;
   const v = $('v');
@@ -253,8 +257,14 @@ function loop(id) {
   times.push(t); if (times.length > 5000) times.shift(); slow.push(ms); if (slow.length > 40) slow.shift();
   // первые секунды: если видеоядро медленное, пробуем процессор и оставляем то, что быстрее
   if (!tried && times.length === 40) { const m = [...slow].sort((a, b) => a - b)[20]; if (m > 90) { swap(id, m); return; } }
-  const p = r?.landmarks?.[0], e = counter.feed(p, r?.worldLandmarks?.[0], v.videoWidth, v.videoHeight, t);
-  coach.frame(e, t); draw(p, e, t); ui(e);
+  const p = r?.landmarks?.[0], see = fit(p); let e = counter.feed(p, r?.worldLandmarks?.[0], v.videoWidth, v.videoHeight, t);
+  if (coach.mode === 'seek') {
+    // не начинаем, пока человек не в кадре целиком; без головы ждём 12 секунд и начинаем всё равно
+    headAt = see === 'head' ? (headAt || t) : 0;
+    if (['nobody', 'legs', 'far'].includes(see) || headAt && t - headAt < 12000) { counter.reset(); e = { ev: null, state: 'seek' }; }
+    e.need = see === 'ok' ? '' : see;
+  }
+  coach.frame(e, t); draw(p, e, t, see); ui(e, see);
   next();
 }
 async function swap(id, was = 1e9) {
@@ -266,13 +276,29 @@ async function swap(id, was = 1e9) {
   loop(id);
 }
 
+// ---------- наводка: видно ли человека целиком ----------
+const AIM = {
+  nobody: ['Вас не видно', 'Встаньте перед телефоном'], far: ['Не влезли', 'Отойдите назад'],
+  legs: ['Не видно ног', 'Отойдите назад или опустите камеру ниже'], head: ['Не видно головы', 'Отойдите назад или поднимите камеру выше'],
+  side: ['Вы с краю', 'Встаньте посередине'], small: ['Слишком далеко', 'Подойдите ближе'], ok: ['Видно целиком', 'Постойте прямо одну секунду']
+};
+function fit(p) {
+  if (!p) return 'nobody';
+  const v = i => p[i].visibility ?? 1, top = Math.min(p[0].y, p[7].y, p[8].y) - Math.abs(p[11].y - p[0].y) * .5, low = Math.max(p[27].y, p[28].y, p[31].y, p[32].y);
+  if (Math.max(v(11), v(12)) < .4) return 'nobody';
+  const head = top < 0, legs = low > .99 || Math.max(v(27), v(28)) < .35, xs = [11, 12, 23, 24, 27, 28].map(i => p[i].x);
+  if (head && legs) return 'far'; if (legs) return 'legs'; if (head) return 'head';
+  if (Math.min(...xs) < .03 || Math.max(...xs) > .97) return 'side';
+  return low - top < .3 ? 'small' : 'ok';
+}
+
 // ---------- скелет ----------
 const BONES = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
 const DOTS = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
-function draw(p, e, t) {
+function draw(p, e, t, see) {
   const v = $('v'), c = $('c'), k = Math.min(1.5, 960 / Math.max(v.videoWidth, v.videoHeight)); const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; $('view').style.aspectRatio = `${v.videoWidth}/${v.videoHeight}`; }
-  const g = c.getContext('2d'); g.clearRect(0, 0, w, h); if (!p) return;
+  const g = c.getContext('2d'); g.clearRect(0, 0, w, h); if (coach.mode === 'seek') ramka(g, w, h, see); if (!p) return;
   const u = Math.max(w, h) / 960, col = e.deep || t - flash < 350 ? '#ffd21f' : '#fff6ec', seen = i => (p[i].visibility ?? 1) > .3;
   g.lineCap = 'round';
   for (const [lw, cl] of [[15 * u, 'rgba(42,13,6,.75)'], [8 * u, col]]) {
@@ -284,13 +310,21 @@ function draw(p, e, t) {
   for (const i of DOTS) if (seen(i)) { g.beginPath(); g.arc(p[i].x * w, p[i].y * h, 9 * u, 0, 7); g.fillStyle = '#e0401f'; g.fill(); g.lineWidth = 3 * u; g.strokeStyle = '#2a0d06'; g.stroke(); }
 }
 
+// уголки кадра и полоса там, где человек не влез
+function ramka(g, w, h, see) {
+  const m = w * .03, a = w * .13, ok = see === 'ok'; g.lineWidth = w * .016; g.lineCap = 'square'; g.strokeStyle = ok ? '#4be07a' : '#ffd21f'; g.beginPath();
+  for (const [x, y, i, j] of [[m, m, 1, 1], [w - m, m, -1, 1], [m, h - m, 1, -1], [w - m, h - m, -1, -1]]) { g.moveTo(x + i * a, y); g.lineTo(x, y); g.lineTo(x, y + j * a); }
+  g.stroke(); g.fillStyle = 'rgba(224,22,43,.8)'; if (see === 'legs' || see === 'far') g.fillRect(0, h * .965, w, h * .035); if (see === 'head' || see === 'far') g.fillRect(0, 0, w, h * .035);
+}
+
 // ---------- экран ----------
 const put = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
 let fpsAt = 0;
-function ui(e) {
+function ui(e, see = 'nobody') {
   const m = coach.mode, s = coach.set, now = performance.now();
   $('panel').className = m === 'rest' ? 'rest' : m === 'over' ? 'over' : '';
-  if (m === 'seek') { put('name', e?.need === 'legs' ? 'Отойдите дальше' : e?.need === 'nobody' ? 'Встаньте в кадр' : 'Встаньте прямо'); put('n', ''); put('left', ''); }
+  $('live').classList.toggle('aim', m === 'seek'); $('live').classList.toggle('ok', m === 'seek' && see === 'ok');
+  if (m === 'seek') { put('name', 'Наводка'); put('aimWhat', AIM[see][0]); put('aimDo', AIM[see][1]); put('n', ''); put('left', ''); }
   else if (m === 'over') { put('name', 'Хватит, отдыхаем'); put('n', String(coach.hr ?? '')); put('left', 'пульс'); }
   else if (m === 'rest') { const l = coach.restLeft, last = coach.log.at(-1); put('name', 'Отдых'); put('n', String(l)); put('left', last ? `${NAMES[last.type]} ${last.n}` : ''); }
   else if (s) { const l = s.goal - s.n; put('name', NAMES[s.type]); put('n', String(s.n)); put('left', l > 0 ? `ещё ${l}` : l === 0 ? 'есть!' : `сверх ${-l}`); }
@@ -302,11 +336,11 @@ function ui(e) {
 const fps = () => { const a = times.slice(-60); return a.length > 10 ? Math.round((a.length - 1) * 1000 / (a.at(-1) - a[0])) : 0; };
 
 $('stop').onclick = () => {
-  const f = fps(); run++; const log = coach.finish(performance.now()); say('Стоп.', 2);
+  const f = fps(), size = `${$('v').videoWidth} на ${$('v').videoHeight}`; run++; const log = coach.finish(performance.now()); say('Стоп.', 2);
   stream?.getTracks().forEach(t => t.stop()); $('v').srcObject = null; wake?.release?.().catch(() => {}); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (log.length) { st.days.push({ d: day(), sets: log }); st.days = st.days.slice(-200); save(); showDiary(); }
   $('sets').innerHTML = log.length ? log.map(s => `<div class="done"><b>${s.n}</b><div><h2>${NAMES[s.type]}</h2>цель ${s.goal}, ${s.sec} сек.${s.hr ? `, пульс до ${s.hr}` : ''}</div></div>`).join('') : '<p>Повторов не было.</p>';
-  $('tech').textContent = `Скорость: ${f} кадров в секунду, ${delegate === 'GPU' ? 'видеоядро' : 'процессор'}${coach.hrMax ? `. Самый высокий пульс: ${coach.hrMax}` : ''}.`;
+  $('tech').textContent = `Кадров в секунду: ${f}, ${delegate === 'GPU' ? 'видеоядро' : 'процессор'}${coach.hrMax ? `. Самый высокий пульс: ${coach.hrMax}` : ''}. Картинка ${size}, версия 3.`;
   $('live').hidden = true; $('end').hidden = false; $('go').disabled = false; scrollTo(0, 0);
 };
 $('again').onclick = () => { $('end').hidden = true; $('home').hidden = false; scrollTo(0, 0); };
