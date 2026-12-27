@@ -56,10 +56,12 @@ button:focus-visible{outline:4px solid var(--sun);outline-offset:2px}
   </div>
   <button class="quiet" id="belt">Подключить пояс Поляр</button>
   <p id="beltNote" hidden></p>
+  <button class="quiet" id="beltAll" hidden>Показать все приборы рядом</button>
+  <button class="quiet" id="beltChrome" hidden>Открыть тренера в Хроме</button>
   <p>Телефон поставьте у стены, отойдите метра на три. Приседать можно лицом к телефону. Для наклонов и отжиманий встаньте боком: так счёт точнее.</p>
   <p>После «Начать» вы увидите себя. Счёт начнётся, когда вас видно с головы до ног.</p>
   <p>Видео остаётся в телефоне: страница его не записывает и никуда не отправляет.</p>
-  <p>Версия 3</p>
+  <p>Версия 3.1</p>
   <section id="diary"></section>
 </main>
 
@@ -340,7 +342,7 @@ $('stop').onclick = () => {
   stream?.getTracks().forEach(t => t.stop()); $('v').srcObject = null; wake?.release?.().catch(() => {}); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (log.length) { st.days.push({ d: day(), sets: log }); st.days = st.days.slice(-200); save(); showDiary(); }
   $('sets').innerHTML = log.length ? log.map(s => `<div class="done"><b>${s.n}</b><div><h2>${NAMES[s.type]}</h2>цель ${s.goal}, ${s.sec} сек.${s.hr ? `, пульс до ${s.hr}` : ''}</div></div>`).join('') : '<p>Повторов не было.</p>';
-  $('tech').textContent = `Кадров в секунду: ${f}, ${delegate === 'GPU' ? 'видеоядро' : 'процессор'}${coach.hrMax ? `. Самый высокий пульс: ${coach.hrMax}` : ''}. Картинка ${size}, версия 3.`;
+  $('tech').textContent = `Кадров в секунду: ${f}, ${delegate === 'GPU' ? 'видеоядро' : 'процессор'}${coach.hrMax ? `. Самый высокий пульс: ${coach.hrMax}` : ''}. Картинка ${size}, версия 3.1.`;
   $('live').hidden = true; $('end').hidden = false; $('go').disabled = false; scrollTo(0, 0);
 };
 $('again').onclick = () => { $('end').hidden = true; $('home').hidden = false; scrollTo(0, 0); };
@@ -355,27 +357,44 @@ const onHR = e => {
   const m = parseHR(e.target.value), t = performance.now(); if (m.contact === false || !m.hr) { beltText('Пояс не чувствует кожу'); return; }
   hr.v = m.hr; hr.at = t; beltText(`Пояс: пульс ${m.hr}`); if (coach && !$('live').hidden) coach.pulse(m.hr, t);
 };
+let beltStep = 1;   // где споткнулись: 1 поиск, 2 связь, 3 служба пульса, 4 включение пульса
 async function link(dev) {
-  const g = await dev.gatt.connect(), s = await g.getPrimaryService('heart_rate'), c = await s.getCharacteristic('heart_rate_measurement');
-  await c.startNotifications(); c.addEventListener('characteristicvaluechanged', onHR); hr.on = true; beltText('Пояс подключён');
+  beltStep = 2; const g = await dev.gatt.connect(); beltStep = 3; const s = await g.getPrimaryService('heart_rate'), c = await s.getCharacteristic('heart_rate_measurement');
+  beltStep = 4; await c.startNotifications(); c.removeEventListener('characteristicvaluechanged', onHR); c.addEventListener('characteristicvaluechanged', onHR); hr.on = true; beltText('Пояс подключён');
 }
 async function relink(dev, k = 0) {
   hr.on = false; beltText('Пояс отвалился, ищу…');
   await new Promise(r => setTimeout(r, Math.min(8000, 1000 * 2 ** k)));
   try { await link(dev); if (!$('live').hidden) say('Пояс снова на связи.', 1); } catch { if (k < 30) relink(dev, k + 1); else beltText('Подключить пояс Поляр'); }
 }
-$('belt').onclick = async () => {
-  if (hr.on) return; note('', 'beltNote');
+const ua = navigator.userAgent, isChrome = /Chrome\//.test(ua) && !/YaBrowser|SamsungBrowser|OPR|EdgA?\//.test(ua);
+const beltHelp = on => { $('beltAll').hidden = !on; $('beltChrome').hidden = !on || isChrome || !/Android/.test(ua); };
+async function belt(all) {
+  if (hr.on) return; note('', 'beltNote'); beltHelp(false); beltStep = 1;
   try {
     beltText('Ищу пояс…');
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Polar H' }], optionalServices: ['heart_rate'] });
-    if (hr.dev !== dev) { hr.dev = dev; dev.addEventListener('gattserverdisconnected', () => relink(dev)); }
-    await link(dev);
+    // по службе пульса или по имени: одного имени мало, телефон не всегда его отдаёт
+    const dev = await navigator.bluetooth.requestDevice(all ? { acceptAllDevices: true, optionalServices: ['heart_rate'] }
+      : { filters: [{ services: ['heart_rate'] }, { namePrefix: 'Polar' }], optionalServices: ['heart_rate'] });
+    if (hr.dev !== dev) { hr.dev = dev; dev.addEventListener('gattserverdisconnected', () => { if (hr.on) relink(dev); }); }
+    for (let k = 1; ; k++) {   // первая связь на телефоне часто срывается, пробуем трижды
+      beltText(`Нашёл, соединяю… ${k}`);
+      try { await link(dev); break; } catch (e) { if (k > 2) throw e; await new Promise(r => setTimeout(r, 1200)); }
+    }
   } catch (e) {
-    console.error(e.name, e.message); beltText('Подключить пояс Поляр');
-    note(e.name === 'NotFoundError' ? 'Пояс не выбран. Наденьте его, смочите контакты и попробуйте ещё раз. Если в списке пусто, его держат часы или другая программа.' : e.name === 'SecurityError' ? 'Эта страница не допущена к Блютусу.' : 'Пояс не ответил. Проверьте, что Блютус включён, и попробуйте ещё раз.', 'beltNote');
+    console.error(beltStep, e.name, e.message); beltText('Подключить пояс Поляр');
+    let bt = ''; try { bt = await navigator.bluetooth.getAvailability() ? 'Блютус есть' : 'Блютуса нет'; } catch {}
+    const err = { NotFoundError: 1, SecurityError: 2, NetworkError: 3, NotSupportedError: 4, InvalidStateError: 5, NotAllowedError: 6 }[e.name] || 9;
+    note((bt === 'Блютуса нет' ? 'Браузер не видит Блютус. Включите его и разрешите браузеру.'
+      : err === 2 || err === 6 ? 'Браузер не пустил страницу к Блютусу. Попробуйте кнопку «Открыть тренера в Хроме».'
+      : beltStep === 1 ? 'Пояс не выбран. Если в списке его не было, включите на телефоне местоположение и нажмите ещё раз. Не помогло? Попробуйте кнопки ниже.'
+      : beltStep === 2 ? 'Пояс вижу, но он не отвечает: возможно, его держит другая программа, часы или ноутбук. Закройте их и нажмите ещё раз.'
+      : 'Прибор ответил, но пульса не даёт. Выберите в списке именно пояс.') + ` Для Клода: шаг ${beltStep}, ошибка ${err}${bt ? ', ' + bt : ''}, ${/YaBrowser/.test(ua) ? 'Яндекс' : /SamsungBrowser/.test(ua) ? 'Самсунг' : isChrome ? 'Хром' : 'другой браузер'}.`, 'beltNote');
+    beltHelp(beltOk);
   }
-};
+}
+$('belt').onclick = () => belt(false); $('beltAll').onclick = () => belt(true);
+$('beltChrome').onclick = () => { location.href = `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end`; };
 
 load();
 if ('serviceWorker' in navigator && window.top === window && /github\.io$|^localhost$|^127\./.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
