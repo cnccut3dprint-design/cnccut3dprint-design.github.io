@@ -57,10 +57,13 @@ button:focus-visible{outline:4px solid var(--sun);outline-offset:2px}
   <button class="quiet" id="belt">Подключить пояс Поляр</button>
   <p id="beltNote" hidden></p>
   <button class="quiet" id="beltAll" hidden>Показать все приборы рядом</button>
+  <button class="quiet" id="toSam" hidden>Открыть в браузере Самсунг</button>
+  <button class="quiet" id="toChrome" hidden>Открыть в Хроме</button>
+  <button class="quiet" id="toCopy" hidden>Скопировать адрес тренера</button>
   <p>Телефон поставьте у стены, отойдите метра на три. Приседать можно лицом к телефону. Для наклонов и отжиманий встаньте боком: так счёт точнее.</p>
   <p>После «Начать» вы увидите себя. Счёт начнётся, когда вас видно с головы до ног.</p>
   <p>Видео остаётся в телефоне: страница его не записывает и никуда не отправляет.</p>
-  <p>Версия 3.2</p>
+  <p>Версия 3.3</p>
   <section id="diary"></section>
 </main>
 
@@ -341,7 +344,7 @@ $('stop').onclick = () => {
   stream?.getTracks().forEach(t => t.stop()); $('v').srcObject = null; wake?.release?.().catch(() => {}); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (log.length) { st.days.push({ d: day(), sets: log }); st.days = st.days.slice(-200); save(); showDiary(); }
   $('sets').innerHTML = log.length ? log.map(s => `<div class="done"><b>${s.n}</b><div><h2>${NAMES[s.type]}</h2>цель ${s.goal}, ${s.sec} сек.${s.hr ? `, пульс до ${s.hr}` : ''}</div></div>`).join('') : '<p>Повторов не было.</p>';
-  $('tech').textContent = `Кадров в секунду: ${f}, ${delegate === 'GPU' ? 'видеоядро' : 'процессор'}${coach.hrMax ? `. Самый высокий пульс: ${coach.hrMax}` : ''}. Картинка ${size}, версия 3.2.`;
+  $('tech').textContent = `Кадров в секунду: ${f}, ${delegate === 'GPU' ? 'видеоядро' : 'процессор'}${coach.hrMax ? `. Самый высокий пульс: ${coach.hrMax}` : ''}. Картинка ${size}, версия 3.3.`;
   $('live').hidden = true; $('end').hidden = false; $('go').disabled = false; scrollTo(0, 0);
 };
 $('again').onclick = () => { $('end').hidden = true; $('home').hidden = false; scrollTo(0, 0); };
@@ -367,7 +370,12 @@ async function relink(dev, k = 0) {
   try { await link(dev); if (!$('live').hidden) say('Пояс снова на связи.', 1); } catch { if (k < 30) relink(dev, k + 1); else beltText('Подключить пояс Поляр'); }
 }
 const ua = navigator.userAgent, isChrome = /Chrome\//.test(ua) && !/YaBrowser|SamsungBrowser|OPR|EdgA?\//.test(ua);
-const beltHelp = on => { $('beltAll').hidden = !on; };
+const isSam = /SamsungBrowser/.test(ua), droid = /Android/.test(ua);
+// noBt: браузер сам не пускает к Блютусу (так Яндекс на Андроиде 11), тогда поможет только другой браузер
+const beltHelp = (on, noBt) => { $('beltAll').hidden = !on || noBt; $('toSam').hidden = !on || !droid || isSam; $('toChrome').hidden = !on || !droid || isChrome; $('toCopy').hidden = !on || !droid; };
+const here = location.origin + location.pathname, openIn = pack => { const a = document.createElement('a'); a.href = `intent://${location.host}${location.pathname}#Intent;scheme=https;package=${pack};end`; document.body.append(a); a.click(); a.remove(); };
+$('toSam').onclick = () => openIn('com.sec.android.app.sbrowser'); $('toChrome').onclick = () => openIn('com.android.chrome');
+$('toCopy').onclick = async () => { try { await navigator.clipboard.writeText(here); $('toCopy').textContent = 'Адрес скопирован'; } catch { $('toCopy').textContent = here; } };
 async function belt(all) {
   if (hr.on) return; note('', 'beltNote'); beltHelp(false); beltStep = 1;
   try {
@@ -384,12 +392,12 @@ async function belt(all) {
     console.error(beltStep, e.name, e.message); beltText('Подключить пояс Поляр');
     let bt = ''; try { bt = await navigator.bluetooth.getAvailability() ? 'Блютус есть' : 'Блютуса нет'; } catch {}
     const err = { NotFoundError: 1, SecurityError: 2, NetworkError: 3, NotSupportedError: 4, InvalidStateError: 5, NotAllowedError: 6 }[e.name] || 9;
-    note((bt === 'Блютуса нет' ? 'Браузер не видит Блютус. Включите его и разрешите браузеру.'
+    note((bt === 'Блютуса нет' ? 'Этот браузер не пускает страницу к Блютусу. Проверьте, что Блютус включён. Если включён, откройте тренера в другом браузере, кнопки ниже.'
       : err === 2 || err === 6 ? 'Браузер не пустил страницу к Блютусу. Нажмите ещё раз и, если спросит, разрешите.'
       : beltStep === 1 ? 'Пояс не выбран. Если в списке его не было, включите на телефоне местоположение и нажмите ещё раз. Не помогло? Нажмите «Показать все приборы рядом».'
       : beltStep === 2 ? 'Пояс вижу, но он не отвечает: возможно, его держит другая программа, часы или ноутбук. Закройте их и нажмите ещё раз.'
       : 'Прибор ответил, но пульса не даёт. Выберите в списке именно пояс.') + ` Для Клода: шаг ${beltStep}, ошибка ${err}${bt ? ', ' + bt : ''}, ${/YaBrowser/.test(ua) ? 'Яндекс' : /SamsungBrowser/.test(ua) ? 'Самсунг' : isChrome ? 'Хром' : 'другой браузер'}.`, 'beltNote');
-    beltHelp(beltOk);
+    beltHelp(true, bt === 'Блютуса нет');
   }
 }
 $('belt').onclick = () => belt(false); $('beltAll').onclick = () => belt(true);
