@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Тренер</title>
+<meta name="claude:search" content="Тренер в телефоне: страница открывает камеру, рисует поверх картинки скелет, считает приседания, наклоны и отжимания и подгоняет голосом. При открытии сама проверяет скорость телефона на нарисованном человеке. Крупные кнопки цели, отдыха и порога пульса, отсчёт отдыха, итог и дневник по дням. Кирпично-красная страница, как беговая дорожка. Счётчик повторов, фитнес-тренер, пояс для пульса.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#a8341b">
+<link rel="icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<style>
+@font-face{font-family:Sofia;font-weight:600;src:url(fonts/cyrillic-600.woff2);unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:Sofia;font-weight:600;src:url(fonts/latin-600.woff2);unicode-range:U+0000-00FF,U+2000-206F,U+2212}
+@font-face{font-family:Sofia;font-weight:800;src:url(fonts/cyrillic-800.woff2);unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:Sofia;font-weight:800;src:url(fonts/latin-800.woff2);unicode-range:U+0000-00FF,U+2000-206F,U+2212}
+:root{color-scheme:dark;--track:#a8341b;--deep:#7d2210;--ink:#2a0d06;--line:#fff6ec;--sun:#ffd21f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--track);color:var(--line);font:600 20px/1.35 Sofia,"Arial Narrow",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+h1,h2,p{margin:0}h1{font-size:52px;line-height:1;font-weight:800}h2{font-size:30px;line-height:1.05;font-weight:800}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;min-height:56px;border-radius:14px;padding:8px 18px}
+button:focus-visible{outline:4px solid var(--sun);outline-offset:2px}
+.big{background:var(--line);color:var(--ink);font-weight:800;font-size:34px;min-height:76px;width:100%}
+.big:disabled{opacity:.6}
+.quiet{background:var(--deep);width:100%;font-size:22px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#home{max-width:560px;margin:auto;padding:18px 18px 40px;display:grid;gap:18px}
+#home header{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+#scene{display:block;width:calc(100% + 36px);margin:0 -18px;height:auto}
+.rows{display:grid;gap:4px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 60px 76px 60px;align-items:center;border-top:3px solid var(--line);padding:8px 0}
+.row span{font-size:24px}.row b{font-size:38px;font-weight:800;text-align:center;line-height:1}
+.row button{background:var(--deep);font-size:34px;font-weight:800;line-height:1;padding:0}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.msg{background:var(--sun);color:var(--ink);border-radius:14px;padding:12px 16px}
+#probe{display:grid;grid-template-columns:96px minmax(0,1fr);gap:14px;align-items:center;background:var(--deep);border-radius:14px;overflow:hidden;padding-right:14px}#probe canvas{display:block;width:96px;height:128px}#probe p{font-size:22px;line-height:1.2}
+#diary p{border-top:3px solid var(--line);padding:8px 0}
+#diary b{font-weight:800}
+</style>
+<main id="home">
+  <header><h1>Тренер</h1><p id="today"></p></header>
+  <svg id="scene" viewBox="0 0 400 230" role="img" aria-label="Телефон стоит у стены, человек в трёх метрах от него виден с головы до ног"></svg>
+  <p id="note" class="msg" hidden></p>
+  <div id="probe" hidden><canvas width="300" height="400" role="img" aria-label="Нарисованный человек, на котором проверяется телефон"></canvas><p aria-live="polite">Проверяю, потянет ли телефон…</p></div>
+  <button class="big" id="go" disabled>Загружаю…</button>
+  <div class="rows" id="goals"></div>
+  <div class="pair">
+    <button class="quiet" id="cam"></button>
+    <button class="quiet" id="voice">Проверить голос</button>
+  </div>
+  <button class="quiet" id="belt">Подключить пояс Поляр</button>
+  <p id="beltNote" hidden></p>
+  <p>Телефон поставьте у стены, отойдите метра на три. Приседать можно лицом к телефону. Для наклонов и отжиманий встаньте боком: так счёт точнее.</p>
+  <p>Видео остаётся в телефоне: страница его не записывает и никуда не отправляет.</p>
+  <section id="diary"></section>
+</main>
+
+<style>
+#live{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--track)}
+#view{position:relative;flex:none;width:100%;background:#120604;overflow:hidden;display:grid;place-items:center;max-height:62vh;aspect-ratio:3/4}
+#view video,#view canvas{grid-area:1/1;width:100%;height:100%;object-fit:contain}
+#view.mirror video,#view.mirror canvas{transform:scaleX(-1)}
+#fps{position:absolute;right:10px;top:6px;font-size:16px;text-shadow:0 0 4px #000,0 0 4px #000}
+#panel{flex:1;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:10px 16px 14px;gap:4px}
+#panel.rest{background:var(--deep)}#panel.over{background:#e0162b}
+#what{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+#pulse{font-size:30px;font-weight:800;white-space:nowrap}
+#num{container-type:size;display:flex;align-items:center;justify-content:space-between;gap:12px}
+#n{font-size:min(128cqh,66cqw);line-height:.78;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+#n.three{font-size:min(110cqh,46cqw)}
+#left{font-size:min(12vw,46px);line-height:1;font-weight:800;color:var(--sun);text-align:right}
+#say{font-size:22px;min-height:30px}
+#stop{min-height:60px;font-size:28px}
+@media (orientation:landscape){#live{flex-direction:row}#view{width:auto;height:100%;max-height:none;max-width:66vw;aspect-ratio:4/3}#num{flex-direction:column;align-items:flex-start;justify-content:center}#n{font-size:min(80cqh,80cqw)}#left{text-align:left;font-size:36px}}
+</style>
+<section id="live" hidden>
+  <div id="view"><video id="v" playsinline muted autoplay></video><canvas id="c"></canvas><span id="fps"></span></div>
+  <div id="panel">
+    <div id="what"><h2 id="name">Встаньте прямо</h2><span id="pulse"></span></div>
+    <div id="num"><span id="n"></span><span id="left"></span></div>
+    <div><p id="say" aria-live="polite"></p><button class="big" id="stop">Стоп</button></div>
+  </div>
+</section>
+
+<style>
+#end{max-width:560px;margin:auto;padding:18px 18px 40px;display:grid;gap:18px}
+.done{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 18px;align-items:center;border-top:3px solid var(--line);padding:10px 0}
+.done b{font-size:84px;line-height:.9;font-weight:800;min-width:92px}
+</style>
+<main id="end" hidden>
+  <h1>Итог</h1>
+  <div id="sets"></div>
+  <p id="tech"></p>
+  <button class="big" id="again">Ещё раз</button>
+</main>
+
+<script src="chelovek.js"></script>
+<script type="module">
+import { Counter, parseHR } from './count.js';
+import { Coach, NAMES } from './coach.js';
+const $ = i => document.getElementById(i);
+
+// ---------- настройки и дневник: только в этом телефоне ----------
+const KEY = 'trener.v1', base = { goals: { squat: 10, bend: 10, push: 10 }, rest: 60, hrLimit: 150, front: true, days: [] };
+let st = base; try { st = { ...base, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
+const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const ROWS = [
+  ['Приседания', () => st.goals.squat, v => st.goals.squat = v, 5, 5, 100],
+  ['Наклоны', () => st.goals.bend, v => st.goals.bend = v, 5, 5, 100],
+  ['Отжимания', () => st.goals.push, v => st.goals.push = v, 5, 5, 100],
+  ['Отдых, секунд', () => st.rest, v => st.rest = v, 15, 15, 300],
+  ['Стоп при пульсе', () => st.hrLimit, v => st.hrLimit = v, 5, 90, 200]
+];
+$('goals').innerHTML = ROWS.map((r, i) => `<div class="row"><span>${r[0]}</span><button data-i="${i}" data-d="-1" aria-label="${r[0]}: меньше">−</button><b id="g${i}"></b><button data-i="${i}" data-d="1" aria-label="${r[0]}: больше">+</button></div>`).join('');
+const showGoals = () => ROWS.forEach((r, i) => $('g' + i).textContent = r[1]());
+$('goals').onclick = e => { const b = e.target.closest('button'); if (!b) return; const r = ROWS[b.dataset.i]; r[2](Math.max(r[4], Math.min(r[5], r[1]() + r[3] * b.dataset.d))); save(); showGoals(); };
+const showCam = () => $('cam').textContent = st.front ? 'Камера: передняя' : 'Камера: задняя';
+$('cam').onclick = () => { st.front = !st.front; save(); showCam(); };
+const sum = sets => Object.keys(NAMES).map(k => [k, sets.filter(s => s.type === k).reduce((a, s) => a + s.n, 0)]).filter(x => x[1]).map(x => `${NAMES[x[0]].toLowerCase()} ${x[1]}`).join(', ');
+function showDiary() {
+  const by = {}; for (const d of st.days) (by[d.d] ??= []).push(...d.sets);
+  const ks = Object.keys(by).sort().reverse();
+  $('today').textContent = by[day()] ? 'Сегодня: ' + sum(by[day()]) : '';
+  $('diary').innerHTML = ks.length ? '<h2>Дневник</h2>' + ks.slice(0, 14).map(k => `<p><b>${k.split('-').reverse().slice(0, 2).join('.')}</b> ${sum(by[k])}</p>`).join('') : '';
+}
+showGoals(); showCam(); showDiary();
+
+// ---------- рисунок: телефон, три метра, человек ----------
+{
+  const up = { h: [0, -148], s: [0, -124], p: [2, -72], k: [6, -36], a: [0, 0], e: [14, -104], w: [34, -96] };
+  const dn = { h: [22, -106], s: [8, -84], p: [-26, -38], k: [14, -34], a: [0, 0], e: [34, -78], w: [58, -84] };
+  const sc = $('scene'), X = 288, Y = 196;
+  const seg = [['s', 'p'], ['p', 'k'], ['k', 'a'], ['s', 'e'], ['e', 'w']];
+  const frame = u => {
+    const q = {}; for (const i in up) q[i] = [X - (up[i][0] + (dn[i][0] - up[i][0]) * u), Y + up[i][1] + (dn[i][1] - up[i][1]) * u];
+    const l = (a, b, w, c) => `<line x1="${q[a][0]}" y1="${q[a][1]}" x2="${q[b][0]}" y2="${q[b][1]}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+    const body = l('s', 'p', 32, '#2a0d06') + l('p', 'k', 24, '#2a0d06') + l('k', 'a', 17, '#2a0d06') + l('s', 'e', 14, '#2a0d06') + l('e', 'w', 12, '#2a0d06') + `<path d="M${q.a[0] + 7} ${Y + 8}h-32q0-11 14-12l18-4z" fill="#2a0d06"/><circle cx="${q.h[0]}" cy="${q.h[1]}" r="16" fill="#2a0d06"/>`;
+    const bone = seg.map(x => l(...x, 4, '#ffd21f')).join('') + Object.values(q).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="5.5" fill="#fff6ec"/>`).join('');
+    sc.innerHTML = `<rect width="400" height="150" fill="#c9482a"/><rect y="150" width="400" height="80" fill="#8f2a14"/>
+      ${[158, 176, 200].map((y, i) => `<line x1="0" x2="400" y1="${y}" y2="${y}" stroke="#fff6ec" stroke-width="${2 + i}" opacity=".85"/>`).join('')}
+      <rect width="44" height="204" fill="#fff6ec"/>
+      <path d="M46 201l12-62 22 4-12 62z" fill="#2a0d06"/><path d="M61 145l15 3-9 46-15-3z" fill="#ffd21f"/>
+      <path d="M78 160L${X + 40} 22V204z" fill="#fff6ec" opacity=".16"/>
+      ${body}${bone}
+      <path d="M72 217H${X - 8}M72 211v12M${X - 8} 211v12" stroke="#fff6ec" stroke-width="3" fill="none"/>
+      <rect x="136" y="204" width="84" height="26" fill="#8f2a14"/><text x="178" y="224" text-anchor="middle" fill="#fff6ec" font-size="23" font-weight="800" font-family="Sofia,sans-serif">3 метра</text>`;
+  };
+  frame(0.55);
+  if (!matchMedia('(prefers-reduced-motion:reduce)').matches) { let last = 0; const an = t => { if (t - last > 40 && !$('home').hidden) { last = t; frame((1 - Math.cos(t / 620)) / 2); } requestAnimationFrame(an); }; requestAnimationFrame(an); }
+}
+
+// ---------- голос ----------
+let ru = null, prio = -1, ac = null, spoke = false;
+const voices = () => { try { const v = speechSynthesis.getVoices().filter(x => /^ru/i.test(x.lang)); ru = v.find(x => x.localService) || v[0] || null; } catch {} };
+if ('speechSynthesis' in window) { voices(); speechSynthesis.addEventListener?.('voiceschanged', voices); }
+let keep = null;
+function say(text, p = 0) {
+  $('say').textContent = /[а-я]/i.test(text) ? text : ''; window.__said?.(text, p);
+  if (!('speechSynthesis' in window)) return;
+  const s = speechSynthesis;
+  if (s.speaking && prio > p) return;                      // важное не перебивать счётом
+  const u = keep = new SpeechSynthesisUtterance(text); u.lang = 'ru-RU'; if (ru) u.voice = ru; u.rate = p ? 1.05 : 1.25;
+  u.onstart = () => { spoke = true; }; u.onend = u.onerror = () => { if (keep === u) prio = -1; };
+  prio = p;
+  if (s.speaking || s.pending) { s.cancel(); setTimeout(() => keep === u && s.speak(u), 40); } else s.speak(u);
+}
+function beep(f = 880, ms = 60) {
+  try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.(); const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.25, ac.currentTime); g.gain.exponentialRampToValueAtTime(.001, ac.currentTime + ms / 1000); o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + ms / 1000); } catch {}
+}
+const note = (t, id = 'note') => { $(id).hidden = !t; $(id).textContent = t || ''; };
+function checkVoice() { spoke = false; setTimeout(() => { if (!spoke) note('Голос молчит. Прибавьте громкость. Если не поможет, проверьте в настройках телефона, что русский голос скачан. Счёт в это время идёт короткими сигналами.'); }, 3500); }
+$('voice').onclick = () => { note(''); beep(); checkVoice(); say('Ещё три, не филонь!', 2); };
+
+// ---------- поиск суставов: всё считается в этом телефоне ----------
+// Библиотека MediaPipe 0.10.35 выбрана намеренно: новые версии (1.x) отправляют отчёты на сервер Гугла, эта — нет. Не обновлять.
+let V, files, model, lm, delegate = 'GPU';
+async function load() {
+  try {
+    // модель лежит текстом (base64): двоичный файл облако Клода странице не отдаёт
+    const got = await fetch('lib/pose_lite.txt'); if (!got.ok) throw new Error('модель ' + got.status);
+    const all = 7703664, rd = got.body.getReader(), td = new TextDecoder(); let n = 0, txt = '';
+    for (;;) { const { done, value } = await rd.read(); if (done) break; txt += td.decode(value, { stream: true }); n += value.length; $('go').textContent = `Загружаю ${Math.min(99, Math.round(n / all * 100))} %`; }
+    const raw = atob(txt); model = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) model[i] = raw.charCodeAt(i);
+    $('go').textContent = 'Готовлю…';
+    V = await import('./lib/vision_bundle.js'); files = await V.FilesetResolver.forVisionTasks('lib');
+    if (new URLSearchParams(location.search).has('cpu')) delegate = 'CPU';
+    lm = await make(delegate).catch(() => (delegate = 'CPU', make('CPU')));
+    $('go').textContent = 'Начать'; $('go').disabled = false; probe();
+  } catch (e) { $('go').textContent = 'Не загрузилось'; note('Не удалось загрузить программу поиска суставов. Проверьте интернет и откройте страницу заново.'); console.error(e); }
+}
+const make = d => V.PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer: model.slice(), delegate: d }, runningMode: 'VIDEO', numPoses: 1 });
+
+// ---------- проверка телефона без камеры: ищем суставы на нарисованном человеке и меряем время ----------
+let probing = false;
+async function probe() {
+  const box = $('probe'), c = box.firstElementChild, txt = box.lastElementChild, g = c.getContext('2d'), a = [], t0 = performance.now(); let found = 0;
+  const s = Object.assign(document.createElement('canvas'), { width: 300, height: 400 }), sg = s.getContext('2d', { willReadFrequently: false });
+  box.hidden = false; probing = true;
+  try {
+    for (let i = 0; probing && (i < 10 || (performance.now() - t0 < 4000 && i < 150)); i++) {
+      Chelovek.risovat(sg, 300, 400, (1 - Math.cos((performance.now() - t0) / 380)) / 2);
+      const q = lastTs = Math.max(performance.now(), lastTs + 1), p = lm.detectForVideo(s, q).landmarks?.[0]; if (i > 3) a.push(performance.now() - q);
+      g.drawImage(s, 0, 0);
+      if (p) { found++; g.strokeStyle = '#ffd21f'; g.lineWidth = 7; g.lineCap = 'round'; g.beginPath(); for (const [x, y] of BONES) { g.moveTo(p[x].x * 300, p[x].y * 400); g.lineTo(p[y].x * 300, p[y].y * 400); } g.stroke(); g.fillStyle = '#fff6ec'; for (const d of DOTS) { g.beginPath(); g.arc(p[d].x * 300, p[d].y * 400, 7, 0, 7); g.fill(); } }
+      await new Promise(r => requestAnimationFrame(r));
+    }
+  } catch (e) { console.error(e); if (probing) txt.textContent = 'Проверка не прошла. Нажмите «Начать» и попробуйте с камерой.'; probing = false; return; }
+  if (!probing) return;
+  probing = false; const n = Math.min(30, Math.round(1000 / a.sort((x, y) => x - y)[a.length >> 1])), k = `${n} ${n % 10 === 1 && n !== 11 ? 'кадр' : n % 10 > 1 && n % 10 < 5 && (n < 10 || n > 20) ? 'кадра' : 'кадров'} в секунду`;
+  txt.textContent = !found ? 'Телефон не нашёл суставы на рисунке. Скажите об этом Клоду.' : n >= 12 ? `Телефон тянет: ${k}` : n >= 8 ? `Телефон тянет впритык: ${k}` : `Телефон медленный: ${k}. Скажите это число Клоду`;
+}
+
+// ---------- камера ----------
+let stream, run = 0, coach, counter, wake, times = [], slow = [], bad = 0, tried = false, flash = 0;
+$('go').onclick = async () => {
+  probing = false; note(''); beep(1, 1); checkVoice(); say('Поехали.', 1);
+  $('go').disabled = true;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: st.front ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } } });
+  } catch (e) {
+    $('go').disabled = false; console.error(e.name, e.message);
+    note(e.name === 'NotFoundError' ? 'Камера не найдена.' : e.name === 'NotReadableError' ? 'Камера занята другой программой. Закройте её и нажмите «Начать» ещё раз.' : 'Камера закрыта. Если вы только что её разрешили и страница открылась заново, нажмите «Начать» ещё раз. Если вы в приложении Клода, откройте страницу в Хроме: в приложении камера закрыта.');
+    return;
+  }
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+  $('home').hidden = $('end').hidden = true; $('live').hidden = false; $('view').classList.toggle('mirror', st.front);
+  $('v').srcObject = stream; await $('v').play().catch(() => {});
+  counter = new Counter(); coach = new Coach({ goals: st.goals, rest: st.rest, hrLimit: st.hrLimit }, say, () => { beep(); flash = performance.now(); });
+  if (hr.v && performance.now() - hr.at < 5000) coach.pulse(hr.v, performance.now());
+  times = []; slow = []; bad = 0; tried = false; ui(); loop(++run);
+};
+addEventListener('visibilitychange', async () => { if (!document.hidden && !$('live').hidden) { try { wake = await navigator.wakeLock?.request('screen'); } catch {} $('v').play().catch(() => {}); } });
+
+let lastT = -1, lastTs = 0;
+function loop(id) {
+  if (id !== run) return;
+  const v = $('v');
+  const next = () => v.requestVideoFrameCallback ? v.requestVideoFrameCallback(() => loop(id)) : requestAnimationFrame(() => loop(id));
+  if (v.readyState < 2 || v.currentTime === lastT) { requestAnimationFrame(() => loop(id)); return; }
+  lastT = v.currentTime;
+  const t = lastTs = Math.max(performance.now(), lastTs + 1); let r;
+  try { r = lm.detectForVideo(v, t); } catch (e) { console.error(e); if (++bad > 3) { swap(id); return; } }
+  const ms = performance.now() - t;
+  times.push(t); if (times.length > 5000) times.shift(); slow.push(ms); if (slow.length > 40) slow.shift();
+  // первые секунды: если видеоядро медленное, пробуем процессор и оставляем то, что быстрее
+  if (!tried && times.length === 40) { const m = [...slow].sort((a, b) => a - b)[20]; if (m > 90) { swap(id, m); return; } }
+  const p = r?.landmarks?.[0], e = counter.feed(p, r?.worldLandmarks?.[0], v.videoWidth, v.videoHeight, t);
+  coach.frame(e, t); draw(p, e, t); ui(e);
+  next();
+}
+async function swap(id, was = 1e9) {
+  tried = true; bad = 0; const old = lm, od = delegate; delegate = delegate === 'GPU' ? 'CPU' : 'GPU';
+  try {
+    const nw = await make(delegate); const a = []; for (let i = 0; i < 6; i++) { lastTs = Math.max(performance.now(), lastTs + 1); const q = performance.now(); nw.detectForVideo($('v'), lastTs); a.push(performance.now() - q); }
+    if (a.sort((x, y) => x - y)[2] < was) { lm = nw; old.close(); } else { nw.close(); delegate = od; }
+  } catch (e) { console.error(e); delegate = od; }
+  loop(id);
+}
+
+// ---------- скелет ----------
+const BONES = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32]];
+const DOTS = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+function draw(p, e, t) {
+  const v = $('v'), c = $('c'), k = Math.min(1.5, 960 / Math.max(v.videoWidth, v.videoHeight)); const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; $('view').style.aspectRatio = `${v.videoWidth}/${v.videoHeight}`; }
+  const g = c.getContext('2d'); g.clearRect(0, 0, w, h); if (!p) return;
+  const u = Math.max(w, h) / 960, col = e.deep || t - flash < 350 ? '#ffd21f' : '#fff6ec', seen = i => (p[i].visibility ?? 1) > .3;
+  g.lineCap = 'round';
+  for (const [lw, cl] of [[15 * u, 'rgba(42,13,6,.75)'], [8 * u, col]]) {
+    g.strokeStyle = cl; g.lineWidth = lw; g.beginPath();
+    for (const [a, b] of BONES) if (seen(a) && seen(b)) { g.moveTo(p[a].x * w, p[a].y * h); g.lineTo(p[b].x * w, p[b].y * h); }
+    const hx = (p[7].x + p[8].x) / 2 * w, hy = (p[7].y + p[8].y) / 2 * h, r = Math.max(12 * u, Math.hypot((p[11].x - p[23].x) * w, (p[11].y - p[23].y) * h) * .2);
+    g.moveTo(hx + r, hy); g.arc(hx, hy, r, 0, 7); g.stroke();
+  }
+  for (const i of DOTS) if (seen(i)) { g.beginPath(); g.arc(p[i].x * w, p[i].y * h, 9 * u, 0, 7); g.fillStyle = '#e0401f'; g.fill(); g.lineWidth = 3 * u; g.strokeStyle = '#2a0d06'; g.stroke(); }
+}
+
+// ---------- экран ----------
+const put = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
+let fpsAt = 0;
+function ui(e) {
+  const m = coach.mode, s = coach.set, now = performance.now();
+  $('panel').className = m === 'rest' ? 'rest' : m === 'over' ? 'over' : '';
+  if (m === 'seek') { put('name', e?.need === 'legs' ? 'Отойдите дальше' : e?.need === 'nobody' ? 'Встаньте в кадр' : 'Встаньте прямо'); put('n', ''); put('left', ''); }
+  else if (m === 'over') { put('name', 'Хватит, отдыхаем'); put('n', String(coach.hr ?? '')); put('left', 'пульс'); }
+  else if (m === 'rest') { const l = coach.restLeft, last = coach.log.at(-1); put('name', 'Отдых'); put('n', String(l)); put('left', last ? `${NAMES[last.type]} ${last.n}` : ''); }
+  else if (s) { const l = s.goal - s.n; put('name', NAMES[s.type]); put('n', String(s.n)); put('left', l > 0 ? `ещё ${l}` : l === 0 ? 'есть!' : `сверх ${-l}`); }
+  else { put('name', 'Начинайте'); put('n', '0'); put('left', ''); }
+  $('n').classList.toggle('three', $('n').textContent.length > 2);
+  put('pulse', coach.hr && m !== 'over' ? `♥ ${coach.hr}` : '');
+  if (now - fpsAt > 1000) { fpsAt = now; put('fps', fps() ? `${fps()} к/с` : ''); }
+}
+const fps = () => { const a = times.slice(-60); return a.length > 10 ? Math.round((a.length - 1) * 1000 / (a.at(-1) - a[0])) : 0; };
+
+$('stop').onclick = () => {
+  const f = fps(); run++; const log = coach.finish(performance.now()); say('Стоп.', 2);
+  stream?.getTracks().forEach(t => t.stop()); $('v').srcObject = null; wake?.release?.().catch(() => {}); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (log.length) { st.days.push({ d: day(), sets: log }); st.days = st.days.slice(-200); save(); showDiary(); }
+  $('sets').innerHTML = log.length ? log.map(s => `<div class="done"><b>${s.n}</b><div><h2>${NAMES[s.type]}</h2>цель ${s.goal}, ${s.sec} сек.${s.hr ? `, пульс до ${s.hr}` : ''}</div></div>`).join('') : '<p>Повторов не было.</p>';
+  $('tech').textContent = `Скорость: ${f} кадров в секунду, ${delegate === 'GPU' ? 'видеоядро' : 'процессор'}${coach.hrMax ? `. Самый высокий пульс: ${coach.hrMax}` : ''}.`;
+  $('live').hidden = true; $('end').hidden = false; $('go').disabled = false; scrollTo(0, 0);
+};
+$('again').onclick = () => { $('end').hidden = true; $('home').hidden = false; scrollTo(0, 0); };
+
+// ---------- пояс Поляр ----------
+const hr = { v: 0, at: 0, dev: null, on: false };
+const pol = document.permissionsPolicy || document.featurePolicy;
+const beltOk = 'bluetooth' in navigator && (!pol?.allowsFeature || !pol.features?.().includes('bluetooth') || pol.allowsFeature('bluetooth'));
+const beltText = t => $('belt').textContent = t;
+if (!beltOk) { $('belt').hidden = true; note('Пояс Поляр здесь пока не подключить: эта страница не допущена к Блютусу.', 'beltNote'); }
+const onHR = e => {
+  const m = parseHR(e.target.value), t = performance.now(); if (m.contact === false || !m.hr) { beltText('Пояс не чувствует кожу'); return; }
+  hr.v = m.hr; hr.at = t; beltText(`Пояс: пульс ${m.hr}`); if (coach && !$('live').hidden) coach.pulse(m.hr, t);
+};
+async function link(dev) {
+  const g = await dev.gatt.connect(), s = await g.getPrimaryService('heart_rate'), c = await s.getCharacteristic('heart_rate_measurement');
+  await c.startNotifications(); c.addEventListener('characteristicvaluechanged', onHR); hr.on = true; beltText('Пояс подключён');
+}
+async function relink(dev, k = 0) {
+  hr.on = false; beltText('Пояс отвалился, ищу…');
+  await new Promise(r => setTimeout(r, Math.min(8000, 1000 * 2 ** k)));
+  try { await link(dev); if (!$('live').hidden) say('Пояс снова на связи.', 1); } catch { if (k < 30) relink(dev, k + 1); else beltText('Подключить пояс Поляр'); }
+}
+$('belt').onclick = async () => {
+  if (hr.on) return; note('', 'beltNote');
+  try {
+    beltText('Ищу пояс…');
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'Polar H' }], optionalServices: ['heart_rate'] });
+    if (hr.dev !== dev) { hr.dev = dev; dev.addEventListener('gattserverdisconnected', () => relink(dev)); }
+    await link(dev);
+  } catch (e) {
+    console.error(e.name, e.message); beltText('Подключить пояс Поляр');
+    note(e.name === 'NotFoundError' ? 'Пояс не выбран. Наденьте его, смочите контакты и попробуйте ещё раз. Если в списке пусто, его держат часы или другая программа.' : e.name === 'SecurityError' ? 'Эта страница не допущена к Блютусу.' : 'Пояс не ответил. Проверьте, что Блютус включён, и попробуйте ещё раз.', 'beltNote');
+  }
+};
+
+load();
+if ('serviceWorker' in navigator && window.top === window && /github\.io$|^localhost$|^127\./.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
